@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+*.log
+
+# Xcode
+ios/DJClipper.xcodeproj/project.xcworkspace/
+ios/DJClipper.xcodeproj/xcuserdata/
+ios/*.xcuserstate
+ios/build/
+ios/DerivedData/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Temp files
+macos/temp/
+macos/output/
