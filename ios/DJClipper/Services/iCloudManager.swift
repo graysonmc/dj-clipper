@@ -66,14 +66,27 @@ class iCloudManager {
     }
 
     func getPendingClipsCount() -> Int {
-        guard let queueURL = queueURL else { return 0 }
+        return getPendingClips().count
+    }
 
-        let files = try? fileManager.contentsOfDirectory(
+    func getPendingClips() -> [ClipRequest] {
+        guard let queueURL = queueURL else { return [] }
+
+        let files = (try? fileManager.contentsOfDirectory(
             at: queueURL,
             includingPropertiesForKeys: nil
-        ).filter { $0.pathExtension == "json" }
+        ).filter { $0.pathExtension == "json" }) ?? []
 
-        return files?.count ?? 0
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        return files.compactMap { fileURL in
+            guard let data = try? Data(contentsOf: fileURL),
+                  let clip = try? decoder.decode(ClipRequest.self, from: data) else {
+                return nil
+            }
+            return clip
+        }.sorted { $0.createdAt > $1.createdAt }
     }
 
     func isICloudAvailable() -> Bool {

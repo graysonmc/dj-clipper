@@ -1,4 +1,6 @@
 import SwiftUI
+import Vision
+import PhotosUI
 
 @MainActor
 class ClipFormViewModel: ObservableObject {
@@ -7,13 +9,21 @@ class ClipFormViewModel: ObservableObject {
     @Published var endTime: String = ""
     @Published var clipName: String = ""
 
+    @Published var startScreenshot: UIImage?
+    @Published var endScreenshot: UIImage?
+    @Published var isProcessingImage: Bool = false
+
     @Published var isSubmitting: Bool = false
     @Published var showError: Bool = false
     @Published var showSuccess: Bool = false
     @Published var errorMessage: String = ""
-    @Published var pendingCount: Int = 0
+    @Published var pendingClips: [ClipRequest] = []
 
-    private let iCloudManager = iCloudManager.shared
+    private let cloudManager = iCloudManager.shared
+
+    var pendingCount: Int {
+        pendingClips.count
+    }
 
     var isValid: Bool {
         isValidSoundCloudURL(url) &&
@@ -39,8 +49,113 @@ class ClipFormViewModel: ObservableObject {
         }
     }
 
-    func updatePendingCount() {
-        pendingCount = iCloudManager.getPendingClipsCount()
+    func updatePendingClips() {
+        pendingClips = cloudManager.getPendingClips()
+    }
+
+    func processStartScreenshot(_ image: UIImage) {
+        startScreenshot = image
+        isProcessingImage = true
+
+        Task {
+            if let time = await extractTimestamp(from: image) {
+                await MainActor.run {
+                    startTime = time
+                    isProcessingImage = false
+                }
+            } else {
+                await MainActor.run {
+                    errorMessage = "Could not find timestamp in screenshot"
+                    showError = true
+                    isProcessingImage = false
+                }
+            }
+        }
+    }
+
+    func processEndScreenshot(_ image: UIImage) {
+        endScreenshot = image
+        isProcessingImage = true
+
+        Task {
+            if let time = await extractTimestamp(from: image) {
+                await MainActor.run {
+                    endTime = time
+                    isProcessingImage = false
+                }
+            } else {
+                await MainActor.run {
+                    errorMessage = "Could not find timestamp in screenshot"
+                    showError = true
+                    isProcessingImage = false
+                }
+            }
+        }
+    }
+
+    private func extractTimestamp(from image: UIImage) async -> String? {
+        guard let cgImage = image.cgImage else { return nil }
+
+        return await withCheckedContinuation { continuation in
+            let request = VNRecognizeTextRequest { request, error in
+                guard let observations = request.results as? [VNRecognizedTextObservation] else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                // Pattern for timestamps like "17:13" or "1:17:13"
+                let timePattern = #"\b\d{1,2}:\d{2}(:\d{2})?\b"#
+                guard let regex = try? NSRegularExpression(pattern: timePattern) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
+                // First pass: look for SoundCloud's "current | total" pattern
+                // e.g., "17:13 1:11:56" - we want the FIRST timestamp (current position)
+                for observation in observations {
+                    guard let text = observation.topCandidates(1).first?.string else { continue }
+
+                    let range = NSRange(text.startIndex..., in: text)
+                    let matches = regex.matches(in: text, range: range)
+
+                    // If we find TWO timestamps in the same text block, it's the playback display
+                    // Return the first one (current position, not total duration)
+                    if matches.count >= 2 {
+                        let matchRange = Range(matches[0].range, in: text)!
+                        let timestamp = String(text[matchRange])
+                        continuation.resume(returning: timestamp)
+                        return
+                    }
+                }
+
+                // Second pass: find timestamps NOT in the status bar (top 15% of screen)
+                // Vision coordinates: (0,0) is bottom-left, (1,1) is top-right
+                // Status bar has HIGH Y values (> 0.85)
+                for observation in observations {
+                    let boundingBox = observation.boundingBox
+                    if boundingBox.minY > 0.85 {
+                        continue // Skip status bar area
+                    }
+
+                    guard let text = observation.topCandidates(1).first?.string else { continue }
+
+                    let range = NSRange(text.startIndex..., in: text)
+                    if let match = regex.firstMatch(in: text, range: range) {
+                        let matchRange = Range(match.range, in: text)!
+                        let timestamp = String(text[matchRange])
+                        continuation.resume(returning: timestamp)
+                        return
+                    }
+                }
+
+                continuation.resume(returning: nil)
+            }
+
+            request.recognitionLevel = .accurate
+
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            try? handler.perform([request])
+        }
     }
 
     func queueClip() {
@@ -56,9 +171,9 @@ class ClipFormViewModel: ObservableObject {
         )
 
         do {
-            try iCloudManager.saveClipRequest(request)
+            try cloudManager.saveClipRequest(request)
             clearForm()
-            updatePendingCount()
+            updatePendingClips()
             showSuccess = true
         } catch {
             errorMessage = error.localizedDescription
@@ -73,6 +188,8 @@ class ClipFormViewModel: ObservableObject {
         startTime = ""
         endTime = ""
         clipName = ""
+        startScreenshot = nil
+        endScreenshot = nil
     }
 
     private func isValidSoundCloudURL(_ urlString: String) -> Bool {

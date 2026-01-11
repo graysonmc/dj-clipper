@@ -6,11 +6,15 @@
     <string>com.djclipper.process</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/python3</string>
+        <string>/opt/anaconda3/bin/python3</string>
         <string>/Users/graysonmcneish/track-extractor/macos/process.py</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
+    <key>WatchPaths</key>
+    <array>
+        <string>/Users/graysonmcneish/Library/Mobile Documents/iCloud~com~graysonmcneish~DJClipper/Documents/DJ Clipper/Queue</string>
+    </array>
     <key>StandardOutPath</key>
     <string>/tmp/djclipper.log</string>
     <key>StandardErrorPath</key>
